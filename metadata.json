@@ -1,0 +1,6 @@
+{
+  "name": "OU Campus Canteen",
+  "description": "Digital QR Table Ordering, Kitchen Display & Admin Management System for Oriental University, Indore.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

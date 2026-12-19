@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OU Campus Canteen — QR Ordering &amp; Management</title>
+    <meta
+      name="description"
+      content="Digital QR table ordering, live kitchen display, and admin analytics system for Oriental University, Indore (Gate No. 1)."
+    />
+    <meta property="og:title" content="OU Campus Canteen — QR Ordering &amp; Management" />
+    <meta
+      property="og:description"
+      content="Scan your table QR, browse the live canteen menu, order with zero login, and track preparation in real time."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-[#F8FAFC] text-[#1E293B] antialiased selection:bg-[#EA580C]/15 selection:text-[#9A3412]">
+    <div id="root"></div>
+    <script>
+      (function () {
+        var shown = false;
+        function showBootError(title, detail) {
+          var root = document.getElementById('root');
+          if (!root || root.childNodes.length > 0 || shown) return;
+          shown = true;
+          var wrap = document.createElement('div');
+          wrap.style.cssText =
+            'min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#F8FAFC;font-family:system-ui,-apple-system,sans-serif;color:#1E293B;';
+          var card = document.createElement('div');
+          card.style.cssText =
+            'max-width:480px;width:100%;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:16px;padding:24px;box-shadow:0 1px 3px rgba(15,23,42,0.06);';
+          var h = document.createElement('h1');
+          h.textContent = title;
+          h.style.cssText = 'font-size:18px;font-weight:700;margin:0 0 8px;color:#0F172A;';
+          var p = document.createElement('p');
+          p.textContent =
+            'The app failed to start. If deployed on GitHub Pages, make sure Settings > Pages uses GitHub Actions and that the latest workflow succeeded.';
+          p.style.cssText = 'font-size:14px;line-height:1.5;margin:0 0 12px;color:#475569;';
+          var box = document.createElement('pre');
+          box.textContent = detail;
+          box.style.cssText =
+            'font-size:12px;line-height:1.4;white-space:pre-wrap;word-break:break-word;margin:0;padding:10px 12px;border-radius:10px;background:#FEF2F2;border:1px solid #FECACA;color:#991B1B;';
+          card.appendChild(h);
+          card.appendChild(p);
+          card.appendChild(box);
+          wrap.appendChild(card);
+          root.appendChild(wrap);
+        }
+        window.addEventListener(
+          'error',
+          function (e) {
+            var target = e.target;
+            if (target && target.tagName === 'SCRIPT' && target.src) {
+              showBootError('Failed to load app script', target.src);
+              return;
+            }
+            if (e.message) {
+              showBootError('Startup error', e.message);
+            }
+          },
+          true,
+        );
+        window.addEventListener('unhandledrejection', function (e) {
+          var reason = e.reason;
+          var msg = reason && reason.message ? reason.message : String(reason || 'Unknown error');
+          showBootError('Startup error', msg);
+        });
+      })();
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
