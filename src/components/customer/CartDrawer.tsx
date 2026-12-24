@@ -92,6 +92,7 @@ export function CartDrawer({ open, onClose, onOrderPlaced }: CartDrawerProps) {
       tableId: selectedTableId,
       isOpen: db.settings.isOpen,
       menuItems: db.menuItems,
+      tables: db.tables,
     });
     if (!validation.valid) {
       const firstError = Object.values(validation.errors)[0];

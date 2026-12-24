@@ -25,9 +25,11 @@ import { OrderStatusBadge } from '../shared/StatusBadge';
 import { CartDrawer } from './CartDrawer';
 import { OrderTrackerModal } from './OrderTrackerModal';
 
-export function CustomerView() {
+export function CustomerView({ showTopSwitcher = true }: { showTopSwitcher?: boolean }) {
   const {
     db,
+    dataLoading,
+    setView,
     cart,
     selectedTableId,
     setSelectedTableId,
@@ -80,7 +82,7 @@ export function CustomerView() {
   };
 
   return (
-    <div className="min-h-[calc(100vh-2.5rem)] bg-[#F8FAFC] pb-24 md:pb-12">
+    <div className={`${showTopSwitcher ? 'min-h-[calc(100vh-2.5rem)]' : 'min-h-screen'} bg-[#F8FAFC] pb-24 md:pb-12`}>
       {/* Slim announcement banner (max 1 slim banner) */}
       {!db.settings.isOpen ? (
         <div className="bg-red-700 text-white px-4 py-2 text-xs font-medium flex items-center justify-center gap-2 text-center">
@@ -105,7 +107,7 @@ export function CustomerView() {
       )}
 
       {/* Clean 3-Zone Top Header */}
-      <header className="sticky top-10 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200">
+      <header className={`sticky ${showTopSwitcher ? 'top-10' : 'top-0'} z-30 bg-white/95 backdrop-blur-md border-b border-slate-200`}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4 sm:gap-8">
           {/* Zone 1: Single-line wordmark */}
           <a
@@ -335,7 +337,26 @@ export function CustomerView() {
 
         {/* Menu Grid */}
         <section id="menu-grid" aria-label="Menu items">
-          {filteredItems.length === 0 ? (
+          {dataLoading ? (
+            <div className="py-16 text-center bg-white rounded-2xl border border-slate-200">
+              <p className="text-sm font-medium text-slate-600">Loading live menu…</p>
+            </div>
+          ) : db.menuItems.length === 0 ? (
+            <div className="py-16 px-4 text-center bg-white rounded-2xl border border-slate-200">
+              <h2 className="text-base font-bold text-[#1E293B]">Menu not set up yet</h2>
+              <p className="text-sm text-slate-500 mt-1 max-w-md mx-auto">
+                The live Firestore database is ready. Sign in to the Admin Dashboard to load the
+                starter menu and QR tables or add your own items.
+              </p>
+              <button
+                type="button"
+                onClick={() => setView('admin')}
+                className="mt-4 px-4 py-2 rounded-lg bg-[#EA580C] text-white text-xs font-bold hover:bg-[#C2410C] cursor-pointer"
+              >
+                Open Admin Dashboard
+              </button>
+            </div>
+          ) : filteredItems.length === 0 ? (
             <div className="py-16 text-center bg-white rounded-2xl border border-slate-200">
               <h2 className="text-base font-bold text-[#1E293B]">No matching dishes found</h2>
               <p className="text-sm text-slate-500 mt-1">

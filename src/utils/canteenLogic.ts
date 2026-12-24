@@ -33,6 +33,11 @@ export function generateTokenNumber(existingOrders: Order[]): string {
   return `OU-${maxNumber + 1}`;
 }
 
+export function generatePublicOrderToken(): string {
+  const digits = 1000 + Math.floor(Math.random() * 9000);
+  return `OU-${digits}`;
+}
+
 export function buildOrderItemsFromCart(
   cartItems: CartItem[],
   menuItems: MenuItem[],
@@ -246,13 +251,22 @@ export function validateOrderCheckout(params: {
   tableId: string;
   isOpen: boolean;
   menuItems: MenuItem[];
+  tables?: CanteenTable[];
 }): ValidationResult {
   const errors: Record<string, string> = {};
   if (!params.isOpen) {
     errors.canteen = 'The canteen is currently closed and not accepting new orders.';
   }
-  if (!params.tableId.trim()) {
+  const normalizedTableId = params.tableId.trim().toUpperCase();
+  if (!normalizedTableId) {
     errors.tableId = 'Please select your table or Counter Pickup.';
+  } else if (params.tables && normalizedTableId !== COUNTER_PICKUP_ID) {
+    const matched = params.tables.find((t) => t.id.toUpperCase() === normalizedTableId);
+    if (!matched) {
+      errors.tableId = `Table ${normalizedTableId} is not available. Please choose an active table.`;
+    } else if (!matched.isActive) {
+      errors.tableId = `Table ${normalizedTableId} is currently inactive. Please choose another table.`;
+    }
   }
   const activeCart = params.cartItems.filter((item) => item.quantity > 0);
   if (activeCart.length === 0) {

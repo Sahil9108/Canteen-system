@@ -80,6 +80,40 @@ test('validateOrderCheckout enforces canteen open status, non-empty cart, table,
       tableId: 'T-04',
       isOpen: true,
       menuItems: db.menuItems,
+      tables: db.tables,
+    }).valid,
+    true,
+  );
+  const tablesWithInactive = db.tables.map((t) =>
+    t.id === 'T-04' ? { ...t, isActive: false } : t,
+  );
+  assert.equal(
+    validateOrderCheckout({
+      cartItems: [{ menuItemId: 'item-samosa', quantity: 1, note: '' }],
+      tableId: 'T-04',
+      isOpen: true,
+      menuItems: db.menuItems,
+      tables: tablesWithInactive,
+    }).valid,
+    false,
+  );
+  assert.equal(
+    validateOrderCheckout({
+      cartItems: [{ menuItemId: 'item-samosa', quantity: 1, note: '' }],
+      tableId: 'T-99',
+      isOpen: true,
+      menuItems: db.menuItems,
+      tables: db.tables,
+    }).valid,
+    false,
+  );
+  assert.equal(
+    validateOrderCheckout({
+      cartItems: [{ menuItemId: 'item-samosa', quantity: 1, note: '' }],
+      tableId: 'COUNTER',
+      isOpen: true,
+      menuItems: db.menuItems,
+      tables: db.tables,
     }).valid,
     true,
   );

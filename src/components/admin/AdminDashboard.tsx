@@ -17,8 +17,6 @@ import { MenuCrudTab } from './MenuCrudTab';
 import { TablesQrTab } from './TablesQrTab';
 import { SiteSettingsTab } from './SiteSettingsTab';
 
-const ADMIN_AUTH_KEY = 'ou_canteen_admin_auth';
-
 type AdminSection = 'analytics' | 'transactions' | 'menu' | 'tables' | 'settings';
 
 const NAV_ITEMS: { id: AdminSection; label: string; icon: typeof BarChart3 }[] = [
@@ -30,39 +28,33 @@ const NAV_ITEMS: { id: AdminSection; label: string; icon: typeof BarChart3 }[] =
 ];
 
 export function AdminDashboard() {
-  const { db } = useCanteen();
-  const [authenticated, setAuthenticated] = useState<boolean>(() => {
-    try {
-      return window.sessionStorage.getItem(ADMIN_AUTH_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
+  const {
+    db,
+    authReady,
+    user,
+    isAdmin,
+    roleChecking,
+    needsSeed,
+    seedInitialData,
+    signOutUser,
+  } = useCanteen();
   const [section, setSection] = useState<AdminSection>('analytics');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [seeding, setSeeding] = useState(false);
+
+  const authenticated = authReady && !roleChecking && Boolean(user) && isAdmin;
 
   if (!authenticated) {
-    return (
-      <AdminLoginGate
-        onLogin={() => {
-          setAuthenticated(true);
-          try {
-            window.sessionStorage.setItem(ADMIN_AUTH_KEY, '1');
-          } catch {
-            // Ignore
-          }
-        }}
-      />
-    );
+    return <AdminLoginGate />;
   }
 
   const handleLogout = () => {
-    setAuthenticated(false);
-    try {
-      window.sessionStorage.removeItem(ADMIN_AUTH_KEY);
-    } catch {
-      // Ignore
-    }
+    void signOutUser();
+  };
+
+  const handleSeed = () => {
+    setSeeding(true);
+    void seedInitialData(true).finally(() => setSeeding(false));
   };
 
   const activeNavLabel = NAV_ITEMS.find((n) => n.id === section)?.label ?? 'Analytics';
@@ -172,7 +164,28 @@ export function AdminDashboard() {
           </span>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-5">
+          {needsSeed && (
+            <div className="print-hidden rounded-xl border border-amber-200 bg-amber-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-amber-900">
+                  Your Firestore database is empty
+                </h2>
+                <p className="text-xs text-amber-800 mt-0.5">
+                  Load the starter OU Campus Canteen menu (10 items), 10 QR tables, settings, and
+                  sample orders in one click.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={seeding}
+                onClick={handleSeed}
+                className="h-9 px-4 rounded-lg bg-[#EA580C] hover:bg-[#C2410C] disabled:opacity-60 text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {seeding ? 'Loading…' : 'Load Starter Data'}
+              </button>
+            </div>
+          )}
           {section === 'analytics' && <AnalyticsTab />}
           {section === 'transactions' && <TransactionsTab />}
           {section === 'menu' && <MenuCrudTab />}

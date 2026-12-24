@@ -1,0 +1,149 @@
+{
+  "entities": {
+    "PublicSettings": {
+      "title": "PublicSettings",
+      "description": "Public canteen storefront settings visible to students scanning table QRs.",
+      "type": "object",
+      "properties": {
+        "canteenName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "campusLocation": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "announcementBanner": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "isOpen": { "type": "boolean" },
+        "openHours": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "upiId": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "categories": { "type": "array", "description": "Bounded list of up to 25 menu category names." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["canteenName", "campusLocation", "announcementBanner", "isOpen", "openHours", "upiId", "categories", "updatedAt"]
+    },
+    "PrivateSettings": {
+      "title": "PrivateSettings",
+      "description": "Restricted kitchen configuration readable only by staff and admins.",
+      "type": "object",
+      "properties": {
+        "staffPin": { "type": "string", "minLength": 4, "maxLength": 6, "pattern": "^[0-9]{4,6}$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staffPin", "updatedAt"]
+    },
+    "MenuItem": {
+      "title": "MenuItem",
+      "description": "A single dish or beverage listed on the campus canteen menu.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "price": { "type": "number" },
+        "description": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "isVeg": { "type": "boolean" },
+        "isAvailable": { "type": "boolean" },
+        "imageUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "price", "description", "isVeg", "isAvailable", "imageUrl", "createdAt", "updatedAt"]
+    },
+    "CanteenTable": {
+      "title": "CanteenTable",
+      "description": "Physical canteen dining table bound to a QR code ordering URL.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Z0-9\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "capacity": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "label", "capacity", "isActive", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer food order submitted with zero login via QR table code.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tokenNumber": { "type": "string", "minLength": 3, "maxLength": 20, "pattern": "^OU-[0-9]{3,8}$" },
+        "tableId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Z0-9\\-]+$" },
+        "items": { "type": "array", "description": "Bounded list of 1 to 30 ordered line items." },
+        "subtotal": { "type": "number" },
+        "total": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["UPI", "CASH"] },
+        "paymentStatus": { "type": "string", "enum": ["UNPAID", "PAID"] },
+        "status": { "type": "string", "enum": ["PENDING", "PROCESSING", "COMPLETED", "CANCELLED"] },
+        "customerName": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "customerNote": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "cancelReason": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tokenNumber", "tableId", "items", "subtotal", "total", "paymentMethod", "paymentStatus", "status", "createdAt", "updatedAt"]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Authorized administrator Google user record.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "createdAt"]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "Authorized kitchen staff Google user record.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "displayName": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "createdAt"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Admin-managed Google email allowlist entry granting kitchen staff access.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "addedBy": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "addedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/publicSettings/{settingsId}": {
+      "schema": { "$ref": "#/entities/PublicSettings" },
+      "description": "Public storefront configuration document (id: 'main')."
+    },
+    "/privateSettings/{settingsId}": {
+      "schema": { "$ref": "#/entities/PrivateSettings" },
+      "description": "Restricted kitchen configuration document (id: 'main')."
+    },
+    "/menuItems/{itemId}": {
+      "schema": { "$ref": "#/entities/MenuItem" },
+      "description": "Live campus canteen menu catalog."
+    },
+    "/tables/{tableId}": {
+      "schema": { "$ref": "#/entities/CanteenTable" },
+      "description": "Active QR dining tables."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Live orders queue. Single-doc get by ID for zero-login tracking; collection list restricted to staff/admin."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Admin role membership records keyed by Firebase Auth UID."
+    },
+    "/staff/{userId}": {
+      "schema": { "$ref": "#/entities/StaffMember" },
+      "description": "Staff role membership records keyed by Firebase Auth UID."
+    },
+    "/staffInvites/{emailId}": {
+      "schema": { "$ref": "#/entities/StaffInvite" },
+      "description": "Email-keyed staff allowlist entries managed by admins."
+    }
+  }
+}

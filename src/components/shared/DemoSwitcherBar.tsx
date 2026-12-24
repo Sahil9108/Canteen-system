@@ -18,7 +18,7 @@ export function DemoSwitcherBar() {
       className="print-hidden sticky top-0 z-50 h-10 bg-[#0F172A] text-slate-200 border-b border-slate-800 px-3 sm:px-6 flex items-center justify-between gap-2"
     >
       <span className="hidden sm:inline text-xs font-medium text-slate-400 whitespace-nowrap shrink-0">
-        OU Demo Switcher
+        {db.settings.canteenName}
       </span>
 
       <div

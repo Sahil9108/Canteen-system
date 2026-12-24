@@ -1,35 +1,16 @@
-import { useState } from 'react';
-import { ChefHat, Delete, Lock } from 'lucide-react';
+import { ChefHat, LogOut, ShieldAlert } from 'lucide-react';
 import { useCanteen } from '../../context/CanteenContext';
 
-interface StaffPinGateProps {
-  onUnlock: () => void;
-}
+export function StaffPinGate() {
+  const { user, authReady, roleChecking, authError, signInWithGoogle, signOutUser } = useCanteen();
 
-export function StaffPinGate({ onUnlock }: StaffPinGateProps) {
-  const { db } = useCanteen();
-  const [pin, setPin] = useState('');
-  const [error, setError] = useState('');
-
-  const handleSubmit = (value: string) => {
-    if (value === db.settings.staffPin) {
-      setError('');
-      onUnlock();
-    } else {
-      setError('Incorrect staff PIN. Please try again.');
-      setPin('');
-    }
-  };
-
-  const handleDigit = (digit: string) => {
-    if (pin.length >= 6) return;
-    const next = `${pin}${digit}`;
-    setPin(next);
-    setError('');
-    if (next.length === db.settings.staffPin.length) {
-      window.setTimeout(() => handleSubmit(next), 90);
-    }
-  };
+  if (!authReady || roleChecking) {
+    return (
+      <div className="min-h-[calc(100vh-2.5rem)] bg-[#0F172A] text-white flex items-center justify-center p-4">
+        <div className="text-sm font-medium text-slate-300">Checking staff access…</div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-[calc(100vh-2.5rem)] bg-[#0F172A] text-white flex items-center justify-center p-4">
@@ -40,97 +21,73 @@ export function StaffPinGate({ onUnlock }: StaffPinGateProps) {
           </div>
           <h1 className="text-xl font-bold tracking-tight">Kitchen Display Access</h1>
           <p className="text-xs text-slate-400 mt-1">
-            Enter staff PIN to manage live canteen orders.
+            Sign in with an authorized staff or admin Google account to manage live canteen orders.
           </p>
         </div>
 
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleSubmit(pin);
-          }}
-          className="space-y-4"
-        >
-          <div>
-            <label htmlFor="staff-pin-input" className="sr-only">
-              Staff PIN
-            </label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                id="staff-pin-input"
-                type="password"
-                inputMode="numeric"
-                value={pin}
-                onChange={(e) => {
-                  setPin(e.target.value.replace(/\D/g, '').slice(0, 6));
-                  setError('');
-                }}
-                placeholder="Enter PIN"
-                autoComplete="off"
-                className="w-full h-12 pl-10 pr-4 rounded-xl bg-[#0F172A] border border-slate-600 text-center text-lg font-mono tracking-[0.35em] text-white placeholder:tracking-normal placeholder:text-sm placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#EA580C] focus:border-[#EA580C]"
-              />
+        {user ? (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-100">
+              <div className="flex items-start gap-2.5">
+                <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="font-bold text-amber-200">Not authorized yet</p>
+                  <p className="mt-1 text-xs leading-relaxed text-amber-100/90 break-words">
+                    Signed in as <span className="font-semibold">{user.email}</span>. Ask the admin
+                    to add this email under{' '}
+                    <span className="font-semibold">Admin → Site Settings → Staff Access</span>.
+                  </p>
+                </div>
+              </div>
             </div>
-            {error && (
-              <p role="alert" className="text-xs text-red-400 text-center mt-2 font-medium">
-                {error}
+
+            <button
+              type="button"
+              onClick={() => void signOutUser()}
+              className="w-full h-11 rounded-xl border border-slate-600 hover:bg-slate-700 text-slate-100 font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              Sign Out
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {authError && (
+              <p
+                role="alert"
+                className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-300 break-words"
+              >
+                {authError}
               </p>
             )}
-          </div>
 
-          {/* Touch keypad */}
-          <div className="grid grid-cols-3 gap-2">
-            {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
-              <button
-                key={digit}
-                type="button"
-                onClick={() => handleDigit(digit)}
-                className="h-12 rounded-xl bg-[#0F172A] hover:bg-slate-800 border border-slate-700 text-lg font-mono font-semibold text-white transition-colors cursor-pointer"
-              >
-                {digit}
-              </button>
-            ))}
             <button
               type="button"
-              onClick={() => {
-                setPin('');
-                setError('');
-              }}
-              className="h-12 rounded-xl bg-[#0F172A] hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-300 cursor-pointer"
+              onClick={() => void signInWithGoogle()}
+              className="w-full h-11 rounded-xl bg-[#EA580C] hover:bg-[#C2410C] text-white font-bold text-sm inline-flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
             >
-              Clear
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDigit('0')}
-              className="h-12 rounded-xl bg-[#0F172A] hover:bg-slate-800 border border-slate-700 text-lg font-mono font-semibold text-white transition-colors cursor-pointer"
-            >
-              0
-            </button>
-            <button
-              type="button"
-              onClick={() => setPin((prev) => prev.slice(0, -1))}
-              aria-label="Backspace digit"
-              className="h-12 rounded-xl bg-[#0F172A] hover:bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-300 cursor-pointer"
-            >
-              <Delete className="w-5 h-5" />
+              <svg className="w-4 h-4 shrink-0 bg-white rounded-full p-0.5" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="#4285F4"
+                  d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                />
+              </svg>
+              Sign in with Google
             </button>
           </div>
-
-          <button
-            type="submit"
-            className="w-full h-11 rounded-xl bg-[#EA580C] hover:bg-[#C2410C] text-white font-bold text-sm transition-colors cursor-pointer"
-          >
-            Unlock Staff Dashboard
-          </button>
-        </form>
-
-        <p className="mt-4 pt-3 border-t border-slate-700 text-center text-xs text-slate-400">
-          Demo PIN: <span className="font-mono font-semibold text-slate-200">{db.settings.staffPin}</span>
-          <span className="block text-[11px] text-slate-500 mt-0.5">
-            Configurable inside Admin Site Settings
-          </span>
-        </p>
+        )}
       </div>
     </div>
   );

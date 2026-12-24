@@ -23,8 +23,6 @@ import { PaymentStatusBadge } from '../shared/StatusBadge';
 import { StaffPinGate } from './StaffPinGate';
 import { StockToggleDrawer } from './StockToggleDrawer';
 
-const STAFF_UNLOCK_KEY = 'ou_canteen_staff_unlocked';
-
 const LANES: { status: OrderStatus; title: string; headerAccent: string; dotColor: string }[] = [
   { status: 'PENDING', title: 'Pending', headerAccent: 'border-amber-500/50', dotColor: 'text-amber-400' },
   { status: 'PROCESSING', title: 'Processing', headerAccent: 'border-blue-500/50', dotColor: 'text-blue-400' },
@@ -35,6 +33,11 @@ const LANES: { status: OrderStatus; title: string; headerAccent: string; dotColo
 export function StaffDashboard() {
   const {
     db,
+    authReady,
+    user,
+    isStaff,
+    roleChecking,
+    signOutUser,
     updateOrderStatus,
     updatePaymentStatus,
     soundEnabled,
@@ -43,13 +46,7 @@ export function StaffDashboard() {
     clearPendingAlertPulse,
   } = useCanteen();
 
-  const [unlocked, setUnlocked] = useState<boolean>(() => {
-    try {
-      return window.sessionStorage.getItem(STAFF_UNLOCK_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
+  const unlocked = authReady && !roleChecking && Boolean(user) && isStaff;
   const [layoutMode, setLayoutMode] = useState<'board' | 'tabs'>('board');
   const [activeTab, setActiveTab] = useState<OrderStatus>('PENDING');
   const [stockOpen, setStockOpen] = useState(false);
@@ -88,27 +85,11 @@ export function StaffDashboard() {
   );
 
   if (!unlocked) {
-    return (
-      <StaffPinGate
-        onUnlock={() => {
-          setUnlocked(true);
-          try {
-            window.sessionStorage.setItem(STAFF_UNLOCK_KEY, '1');
-          } catch {
-            // Ignore
-          }
-        }}
-      />
-    );
+    return <StaffPinGate />;
   }
 
   const handleLock = () => {
-    setUnlocked(false);
-    try {
-      window.sessionStorage.removeItem(STAFF_UNLOCK_KEY);
-    } catch {
-      // Ignore
-    }
+    void signOutUser();
   };
 
   const confirmCancelOrder = () => {

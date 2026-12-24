@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import type {
   AppView,
   CanteenDatabase,
@@ -11,11 +12,38 @@ import type {
   PaymentStatus,
   SiteSettings,
 } from '../types';
-import { defaultStorageAdapter } from '../services/storageService';
+import { DEFAULT_CATEGORIES, SEED_SETTINGS } from '../data/seedData';
+import { auth, googleProvider, testConnection } from '../lib/firebase';
+import {
+  addStaffInviteDoc,
+  createMenuItemDoc,
+  createOrderDoc,
+  deleteMenuItemDoc,
+  deleteTableDoc,
+  removeStaffInviteDoc,
+  renameCategoryAcrossMenu,
+  resolveUserRole,
+  savePrivateSettingsDoc,
+  savePublicSettingsDoc,
+  seedInitialDatabaseToFirestore,
+  subscribeMenuItems,
+  subscribeOrders,
+  subscribePrivateSettings,
+  subscribePublicSettings,
+  subscribeSingleOrder,
+  subscribeStaffInvites,
+  subscribeTables,
+  toggleMenuItemStockDoc,
+  updateMenuItemDoc,
+  updateOrderPaymentDoc,
+  updateOrderStatusDoc,
+  upsertTableDoc,
+  type StaffInviteRecord,
+} from '../services/firestoreService';
 import {
   buildOrderItemsFromCart,
   calculateOrderTotals,
-  generateTokenNumber,
+  generatePublicOrderToken,
   parseRouteState,
 } from '../utils/canteenLogic';
 
@@ -37,6 +65,20 @@ interface PlaceOrderInput {
 
 interface CanteenContextValue {
   db: CanteenDatabase;
+  dataLoading: boolean;
+  needsSeed: boolean;
+  authReady: boolean;
+  user: User | null;
+  isAdmin: boolean;
+  isStaff: boolean;
+  roleChecking: boolean;
+  authError: string;
+  signInWithGoogle: () => Promise<void>;
+  signOutUser: () => Promise<void>;
+  staffInvites: StaffInviteRecord[];
+  addStaffInvite: (email: string) => Promise<boolean>;
+  removeStaffInvite: (emailId: string) => Promise<void>;
+  seedInitialData: (includeSampleOrders?: boolean) => Promise<void>;
   view: AppView;
   setView: (view: AppView, tableIdOverride?: string) => void;
   selectedTableId: string;
@@ -78,11 +120,13 @@ const CanteenContext = createContext<CanteenContextValue | null>(null);
 
 function playKitchenChime(): void {
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
     const now = ctx.currentTime;
-    const notes = [587.33, 880]; // D5 -> A5 gentle service bell
+    const notes = [587.33, 880];
     notes.forEach((freq, idx) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -101,12 +145,44 @@ function playKitchenChime(): void {
   }
 }
 
+function createOrderId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `ord-${crypto.randomUUID().replace(/-/g, '')}`;
+  }
+  return `ord-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function createSafeId(prefix: string): string {
+  const suffix =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  return `${prefix}-${suffix}`;
+}
+
 export function CanteenProvider({ children }: { children: React.ReactNode }) {
-  const [db, setDb] = useState<CanteenDatabase>(() => defaultStorageAdapter.load());
+  const [settings, setSettings] = useState<SiteSettings>({ ...SEED_SETTINGS });
+  const [categories, setCategories] = useState<string[]>([...DEFAULT_CATEGORIES]);
+  const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
+  const [tables, setTables] = useState<CanteenTable[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [trackedOrder, setTrackedOrder] = useState<Order | null>(null);
+  const [staffInvites, setStaffInvites] = useState<StaffInviteRecord[]>([]);
+
+  const [publicSettingsLoaded, setPublicSettingsLoaded] = useState(false);
+  const [menuLoaded, setMenuLoaded] = useState(false);
+  const [tablesLoaded, setTablesLoaded] = useState(false);
+  const [hasPublicSettingsDoc, setHasPublicSettingsDoc] = useState(true);
+
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [isStaff, setIsStaff] = useState(false);
+  const [roleChecking, setRoleChecking] = useState(false);
+  const [authError, setAuthError] = useState('');
+
   const initialRoute = useMemo(
-    () => parseRouteState(window.location.pathname, window.location.search, db.tables),
-    // Run only once on mount
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    () => parseRouteState(window.location.pathname, window.location.search, []),
     [],
   );
 
@@ -137,49 +213,146 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const [pendingAlertPulse, setPendingAlertPulse] = useState<boolean>(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
-  const prevPendingCountRef = useRef<number>(
-    db.orders.filter((o) => o.status === 'PENDING').length,
-  );
+  const prevPendingCountRef = useRef<number>(0);
+  const hasLoadedOrdersOnceRef = useRef<boolean>(false);
 
   const pushToast = useCallback((message: string, tone: ToastMessage['tone'] = 'info') => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setToasts((prev) => [...prev.slice(-2), { id, message, tone }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, 3600);
+    }, 3800);
   }, []);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
-  const persist = useCallback((updater: (prev: CanteenDatabase) => CanteenDatabase) => {
-    setDb((prev) => {
-      const next = updater(prev);
-      defaultStorageAdapter.save(next);
-      return next;
-    });
+  // Startup connectivity probe
+  useEffect(() => {
+    void testConnection();
   }, []);
 
-  // Sync across tabs in real time via window storage event
+  // Firebase Auth listener + RBAC role lookup
   useEffect(() => {
-    return defaultStorageAdapter.subscribe((externalDb) => {
-      const nextPending = externalDb.orders.filter((o) => o.status === 'PENDING').length;
-      if (nextPending > prevPendingCountRef.current) {
+    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthError('');
+      if (!nextUser) {
+        setIsAdmin(false);
+        setIsStaff(false);
+        setRoleChecking(false);
+        setOrders([]);
+        setStaffInvites([]);
+        hasLoadedOrdersOnceRef.current = false;
+        setAuthReady(true);
+        return;
+      }
+      setRoleChecking(true);
+      void resolveUserRole(nextUser)
+        .then((role) => {
+          setIsAdmin(role.isAdmin);
+          setIsStaff(role.isStaff);
+        })
+        .catch(() => {
+          setIsAdmin(false);
+          setIsStaff(false);
+        })
+        .finally(() => {
+          setRoleChecking(false);
+          setAuthReady(true);
+        });
+    });
+    return unsubscribe;
+  }, []);
+
+  // Public real-time subscriptions (zero-login Customer QR Menu)
+  useEffect(() => {
+    const unsubSettings = subscribePublicSettings((docData) => {
+      setPublicSettingsLoaded(true);
+      if (!docData) {
+        setHasPublicSettingsDoc(false);
+        return;
+      }
+      setHasPublicSettingsDoc(true);
+      setCategories(docData.categories);
+      setSettings((prev) => ({
+        ...prev,
+        canteenName: docData.canteenName,
+        campusLocation: docData.campusLocation,
+        announcementBanner: docData.announcementBanner,
+        isOpen: docData.isOpen,
+        openHours: docData.openHours,
+        upiId: docData.upiId,
+      }));
+    });
+
+    const unsubMenu = subscribeMenuItems((items) => {
+      setMenuItems(items);
+      setMenuLoaded(true);
+    });
+
+    const unsubTables = subscribeTables((nextTables) => {
+      setTables(nextTables);
+      setTablesLoaded(true);
+    });
+
+    return () => {
+      unsubSettings();
+      unsubMenu();
+      unsubTables();
+    };
+  }, []);
+
+  // Authenticated Staff/Admin live orders & private kitchen settings
+  useEffect(() => {
+    if (!authReady || !user || !isStaff) {
+      return;
+    }
+
+    const unsubOrders = subscribeOrders((nextOrders) => {
+      const nextPending = nextOrders.filter((o) => o.status === 'PENDING').length;
+      if (hasLoadedOrdersOnceRef.current && nextPending > prevPendingCountRef.current) {
         setPendingAlertPulse(true);
         if (soundEnabled) playKitchenChime();
       }
+      hasLoadedOrdersOnceRef.current = true;
       prevPendingCountRef.current = nextPending;
-      setDb(externalDb);
+      setOrders(nextOrders);
     });
-  }, [soundEnabled]);
 
-  // Keep ref in sync for same-tab orders
+    const unsubPrivate = subscribePrivateSettings((pin) => {
+      if (pin) {
+        setSettings((prev) => ({ ...prev, staffPin: pin }));
+      }
+    });
+
+    return () => {
+      unsubOrders();
+      unsubPrivate();
+    };
+  }, [authReady, isStaff, soundEnabled, user]);
+
+  // Admin-only staff invite list
   useEffect(() => {
-    prevPendingCountRef.current = db.orders.filter((o) => o.status === 'PENDING').length;
-  }, [db.orders]);
+    if (!authReady || !user || !isAdmin) {
+      return;
+    }
+    return subscribeStaffInvites(setStaffInvites);
+  }, [authReady, isAdmin, user]);
 
-  // Persist cart & active order ID in sessionStorage
+  // Zero-login single-order live tracker subscription for customers
+  useEffect(() => {
+    if (!activeOrderId) {
+      setTrackedOrder(null);
+      return;
+    }
+    return subscribeSingleOrder(activeOrderId, (order) => {
+      setTrackedOrder(order);
+    });
+  }, [activeOrderId]);
+
+  // Persist cart in sessionStorage
   useEffect(() => {
     try {
       window.sessionStorage.setItem(CART_KEY, JSON.stringify(cart));
@@ -201,7 +374,35 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Sync browser URL without breaking static preview refreshes
+  const signInWithGoogle = useCallback(async () => {
+    setAuthError('');
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (error) {
+      const code =
+        typeof error === 'object' && error && 'code' in error
+          ? String((error as { code: unknown }).code)
+          : '';
+      if (code === 'auth/popup-closed-by-user') {
+        return;
+      }
+      const message =
+        error instanceof Error ? error.message : 'Unable to sign in with Google.';
+      setAuthError(message);
+      pushToast('Google sign-in failed. Please try again.', 'error');
+    }
+  }, [pushToast]);
+
+  const signOutUser = useCallback(async () => {
+    try {
+      await signOut(auth);
+      pushToast('Signed out.', 'info');
+    } catch {
+      pushToast('Failed to sign out.', 'error');
+    }
+  }, [pushToast]);
+
+  // Sync browser URL while preserving subpath for GitHub Pages
   const setView = useCallback(
     (nextView: AppView, tableIdOverride?: string) => {
       setViewState(nextView);
@@ -249,7 +450,7 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const onPopState = () => {
-      const parsed = parseRouteState(window.location.pathname, window.location.search, db.tables);
+      const parsed = parseRouteState(window.location.pathname, window.location.search, tables);
       setViewState(parsed.view);
       if (parsed.tableId) {
         setSelectedTableIdState(parsed.tableId);
@@ -257,11 +458,27 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [db.tables]);
+  }, [tables]);
+
+  const db = useMemo<CanteenDatabase>(
+    () => ({
+      version: 2,
+      categories,
+      menuItems,
+      tables,
+      orders,
+      settings,
+    }),
+    [categories, menuItems, orders, settings, tables],
+  );
+
+  const dataLoading = !publicSettingsLoaded || !menuLoaded || !tablesLoaded;
+  const needsSeed =
+    !dataLoading && (!hasPublicSettingsDoc || (menuItems.length === 0 && tables.length === 0));
 
   const addToCart = useCallback(
     (menuItemId: string) => {
-      const menuItem = db.menuItems.find((item) => item.id === menuItemId);
+      const menuItem = menuItems.find((item) => item.id === menuItemId);
       if (!menuItem || !menuItem.isAvailable) {
         pushToast('This item is currently sold out.', 'warning');
         return;
@@ -278,7 +495,7 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
         return [...prev, { menuItemId, quantity: 1, note: '' }];
       });
     },
-    [db.menuItems, pushToast],
+    [menuItems, pushToast],
   );
 
   const updateCartQuantity = useCallback((menuItemId: string, delta: number) => {
@@ -309,13 +526,15 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
 
   const placeOrder = useCallback(
     (input: PlaceOrderInput): Order | null => {
-      const orderItems = buildOrderItemsFromCart(cart, db.menuItems);
+      const orderItems = buildOrderItemsFromCart(cart, menuItems);
       if (orderItems.length === 0) return null;
       const totals = calculateOrderTotals(orderItems);
       const nowIso = new Date().toISOString();
-      const tokenNumber = generateTokenNumber(db.orders);
+      const tokenNumber = generatePublicOrderToken();
+      const orderId = createOrderId();
+
       const newOrder: Order = {
-        id: `ord-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: orderId,
         tokenNumber,
         tableId: input.tableId,
         items: orderItems,
@@ -329,232 +548,367 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
         createdAt: nowIso,
         updatedAt: nowIso,
       };
-      persist((prev) => ({
-        ...prev,
-        orders: [newOrder, ...prev.orders],
-      }));
+
       setCart([]);
-      setActiveOrderId(newOrder.id);
-      setPendingAlertPulse(true);
-      if (soundEnabled) playKitchenChime();
-      pushToast(`Order ${tokenNumber} placed for ${input.tableId === 'COUNTER' ? 'Counter Pickup' : input.tableId}.`, 'success');
+      setTrackedOrder(newOrder);
+      setActiveOrderId(orderId);
+      pushToast(
+        `Order ${tokenNumber} placed for ${input.tableId === 'COUNTER' ? 'Counter Pickup' : input.tableId}.`,
+        'success',
+      );
+
+      void createOrderDoc({
+        id: newOrder.id,
+        tokenNumber: newOrder.tokenNumber,
+        tableId: newOrder.tableId,
+        items: newOrder.items,
+        subtotal: newOrder.subtotal,
+        total: newOrder.total,
+        paymentMethod: newOrder.paymentMethod,
+        paymentStatus: 'UNPAID',
+        status: 'PENDING',
+        customerName: newOrder.customerName,
+        customerNote: newOrder.customerNote,
+      }).catch(() => {
+        setActiveOrderId(null);
+        setTrackedOrder(null);
+        setCart(cart);
+        pushToast('Failed to save order to database. Please try again.', 'error');
+      });
+
       return newOrder;
     },
-    [cart, db.menuItems, db.orders, persist, pushToast, setActiveOrderId, soundEnabled],
+    [cart, menuItems, pushToast, setActiveOrderId],
   );
 
   const updateOrderStatus = useCallback(
     (orderId: string, status: OrderStatus, cancelReason?: string) => {
-      const nowIso = new Date().toISOString();
-      persist((prev) => ({
-        ...prev,
-        orders: prev.orders.map((order) =>
-          order.id === orderId
-            ? {
-                ...order,
-                status,
-                cancelReason: status === 'CANCELLED' ? cancelReason?.trim() || undefined : order.cancelReason,
-                updatedAt: nowIso,
-              }
-            : order,
-        ),
-      }));
-      if (status !== 'PENDING') {
-        setPendingAlertPulse(false);
-      }
-      pushToast(`Order updated to ${status.toLowerCase()}.`, 'info');
+      void updateOrderStatusDoc(orderId, status, cancelReason)
+        .then(() => {
+          if (status !== 'PENDING') {
+            setPendingAlertPulse(false);
+          }
+          pushToast(`Order updated to ${status.toLowerCase()}.`, 'info');
+        })
+        .catch(() => {
+          pushToast('Could not update order status. Check permissions.', 'error');
+        });
     },
-    [persist, pushToast],
+    [pushToast],
   );
 
   const updatePaymentStatus = useCallback(
     (orderId: string, paymentStatus: PaymentStatus) => {
-      const nowIso = new Date().toISOString();
-      persist((prev) => ({
-        ...prev,
-        orders: prev.orders.map((order) =>
-          order.id === orderId ? { ...order, paymentStatus, updatedAt: nowIso } : order,
-        ),
-      }));
-      pushToast(`Payment marked as ${paymentStatus === 'PAID' ? 'Paid' : 'Unpaid'}.`, 'success');
+      void updateOrderPaymentDoc(orderId, paymentStatus)
+        .then(() => {
+          pushToast(`Payment marked as ${paymentStatus === 'PAID' ? 'Paid' : 'Unpaid'}.`, 'success');
+        })
+        .catch(() => {
+          pushToast('Could not update payment status.', 'error');
+        });
     },
-    [persist, pushToast],
+    [pushToast],
   );
 
   const toggleMenuItemAvailability = useCallback(
     (menuItemId: string) => {
-      persist((prev) => ({
-        ...prev,
-        menuItems: prev.menuItems.map((item) =>
-          item.id === menuItemId ? { ...item, isAvailable: !item.isAvailable } : item,
-        ),
-      }));
+      const target = menuItems.find((item) => item.id === menuItemId);
+      if (!target) return;
+      void toggleMenuItemStockDoc(menuItemId, !target.isAvailable).catch(() => {
+        pushToast('Failed to update stock status.', 'error');
+      });
     },
-    [persist],
+    [menuItems, pushToast],
   );
 
   const addMenuItem = useCallback(
     (item: Omit<MenuItem, 'id'>): MenuItem => {
       const created: MenuItem = {
         ...item,
-        id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: createSafeId('item'),
       };
-      persist((prev) => ({
-        ...prev,
-        categories: prev.categories.includes(item.category)
-          ? prev.categories
-          : [...prev.categories, item.category],
-        menuItems: [created, ...prev.menuItems],
-      }));
-      pushToast(`Added "${created.name}" to the menu.`, 'success');
+      const nextCategories = categories.includes(item.category)
+        ? categories
+        : [...categories, item.category];
+      void createMenuItemDoc(created)
+        .then(async () => {
+          if (nextCategories !== categories) {
+            await savePublicSettingsDoc(
+              {
+                canteenName: settings.canteenName,
+                campusLocation: settings.campusLocation,
+                announcementBanner: settings.announcementBanner,
+                isOpen: settings.isOpen,
+                openHours: settings.openHours,
+                upiId: settings.upiId,
+              },
+              nextCategories,
+            );
+          }
+          pushToast(`Added "${created.name}" to the menu.`, 'success');
+        })
+        .catch(() => {
+          pushToast('Failed to add menu item.', 'error');
+        });
       return created;
     },
-    [persist, pushToast],
+    [categories, pushToast, settings],
   );
 
   const updateMenuItem = useCallback(
     (updated: MenuItem) => {
-      persist((prev) => ({
-        ...prev,
-        menuItems: prev.menuItems.map((item) => (item.id === updated.id ? updated : item)),
-      }));
-      pushToast(`Updated "${updated.name}".`, 'success');
+      void updateMenuItemDoc(updated)
+        .then(() => {
+          pushToast(`Updated "${updated.name}".`, 'success');
+        })
+        .catch(() => {
+          pushToast('Failed to update menu item.', 'error');
+        });
     },
-    [persist, pushToast],
+    [pushToast],
   );
 
   const deleteMenuItem = useCallback(
     (menuItemId: string) => {
-      persist((prev) => ({
-        ...prev,
-        menuItems: prev.menuItems.filter((item) => item.id !== menuItemId),
-      }));
-      setCart((prev) => prev.filter((item) => item.menuItemId !== menuItemId));
-      pushToast('Menu item deleted.', 'info');
+      void deleteMenuItemDoc(menuItemId)
+        .then(() => {
+          setCart((prev) => prev.filter((item) => item.menuItemId !== menuItemId));
+          pushToast('Menu item deleted.', 'info');
+        })
+        .catch(() => {
+          pushToast('Failed to delete menu item.', 'error');
+        });
     },
-    [persist, pushToast],
+    [pushToast],
   );
 
   const addCategory = useCallback(
     (rawName: string): boolean => {
       const name = rawName.trim();
       if (!name) return false;
-      if (db.categories.some((cat) => cat.toLowerCase() === name.toLowerCase())) {
+      if (categories.some((cat) => cat.toLowerCase() === name.toLowerCase())) {
         pushToast(`Category "${name}" already exists.`, 'warning');
         return false;
       }
-      persist((prev) => ({ ...prev, categories: [...prev.categories, name] }));
-      pushToast(`Category "${name}" added.`, 'success');
+      const next = [...categories, name];
+      void savePublicSettingsDoc(
+        {
+          canteenName: settings.canteenName,
+          campusLocation: settings.campusLocation,
+          announcementBanner: settings.announcementBanner,
+          isOpen: settings.isOpen,
+          openHours: settings.openHours,
+          upiId: settings.upiId,
+        },
+        next,
+      )
+        .then(() => pushToast(`Category "${name}" added.`, 'success'))
+        .catch(() => pushToast('Failed to add category.', 'error'));
       return true;
     },
-    [db.categories, persist, pushToast],
+    [categories, pushToast, settings],
   );
 
   const renameCategory = useCallback(
     (oldName: string, rawNewName: string): boolean => {
       const newName = rawNewName.trim();
       if (!newName || oldName === newName) return false;
-      if (db.categories.some((cat) => cat.toLowerCase() === newName.toLowerCase())) {
+      if (categories.some((cat) => cat.toLowerCase() === newName.toLowerCase())) {
         pushToast(`Category "${newName}" already exists.`, 'warning');
         return false;
       }
-      persist((prev) => ({
-        ...prev,
-        categories: prev.categories.map((cat) => (cat === oldName ? newName : cat)),
-        menuItems: prev.menuItems.map((item) =>
-          item.category === oldName ? { ...item, category: newName } : item,
-        ),
-      }));
-      pushToast(`Renamed "${oldName}" to "${newName}".`, 'success');
+      const nextCategories = categories.map((cat) => (cat === oldName ? newName : cat));
+      void renameCategoryAcrossMenu(
+        oldName,
+        newName,
+        menuItems,
+        {
+          canteenName: settings.canteenName,
+          campusLocation: settings.campusLocation,
+          announcementBanner: settings.announcementBanner,
+          isOpen: settings.isOpen,
+          openHours: settings.openHours,
+          upiId: settings.upiId,
+        },
+        nextCategories,
+      )
+        .then(() => pushToast(`Renamed "${oldName}" to "${newName}".`, 'success'))
+        .catch(() => pushToast('Failed to rename category.', 'error'));
       return true;
     },
-    [db.categories, persist, pushToast],
+    [categories, menuItems, pushToast, settings],
   );
 
   const deleteCategory = useCallback(
     (name: string) => {
-      const remaining = db.categories.filter((cat) => cat !== name);
+      const remaining = categories.filter((cat) => cat !== name);
       if (remaining.length === 0) {
         pushToast('At least one category must remain.', 'warning');
         return;
       }
       const fallback = remaining[0];
-      persist((prev) => ({
-        ...prev,
-        categories: remaining,
-        menuItems: prev.menuItems.map((item) =>
-          item.category === name ? { ...item, category: fallback } : item,
-        ),
-      }));
-      pushToast(`Removed "${name}". Items moved to "${fallback}".`, 'info');
+      void renameCategoryAcrossMenu(
+        name,
+        fallback,
+        menuItems,
+        {
+          canteenName: settings.canteenName,
+          campusLocation: settings.campusLocation,
+          announcementBanner: settings.announcementBanner,
+          isOpen: settings.isOpen,
+          openHours: settings.openHours,
+          upiId: settings.upiId,
+        },
+        remaining,
+      )
+        .then(() => pushToast(`Removed "${name}". Items moved to "${fallback}".`, 'info'))
+        .catch(() => pushToast('Failed to remove category.', 'error'));
     },
-    [db.categories, persist, pushToast],
+    [categories, menuItems, pushToast, settings],
   );
 
   const addTable = useCallback(
     (table: CanteenTable) => {
-      const normalized = { ...table, id: table.id.trim().toUpperCase(), label: table.label.trim() };
-      persist((prev) => ({
-        ...prev,
-        tables: [...prev.tables, normalized].sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true })),
-      }));
-      pushToast(`Added ${normalized.id}.`, 'success');
+      const normalized = {
+        ...table,
+        id: table.id.trim().toUpperCase(),
+        label: table.label.trim(),
+      };
+      void upsertTableDoc(normalized)
+        .then(() => pushToast(`Added ${normalized.id}.`, 'success'))
+        .catch(() => pushToast('Failed to add table.', 'error'));
     },
-    [persist, pushToast],
+    [pushToast],
   );
 
   const updateTable = useCallback(
     (table: CanteenTable) => {
-      persist((prev) => ({
-        ...prev,
-        tables: prev.tables.map((t) => (t.id === table.id ? table : t)),
-      }));
-      pushToast(`Updated ${table.id}.`, 'success');
+      void upsertTableDoc(table)
+        .then(() => pushToast(`Updated ${table.id}.`, 'success'))
+        .catch(() => pushToast('Failed to update table.', 'error'));
     },
-    [persist, pushToast],
+    [pushToast],
   );
 
   const deleteTable = useCallback(
     (tableId: string) => {
-      persist((prev) => ({
-        ...prev,
-        tables: prev.tables.filter((t) => t.id !== tableId),
-      }));
-      if (selectedTableId === tableId) {
-        setSelectedTableId('');
-      }
-      pushToast(`Removed table ${tableId}.`, 'info');
+      void deleteTableDoc(tableId)
+        .then(() => {
+          if (selectedTableId === tableId) {
+            setSelectedTableId('');
+          }
+          pushToast(`Removed table ${tableId}.`, 'info');
+        })
+        .catch(() => pushToast('Failed to remove table.', 'error'));
     },
-    [persist, pushToast, selectedTableId, setSelectedTableId],
+    [pushToast, selectedTableId, setSelectedTableId],
   );
 
   const updateSettings = useCallback(
     (partial: Partial<SiteSettings>) => {
-      persist((prev) => ({
-        ...prev,
-        settings: { ...prev.settings, ...partial },
-      }));
-      pushToast('Site settings saved.', 'success');
+      const merged: SiteSettings = { ...settings, ...partial };
+      const hasPublicChanges =
+        partial.canteenName !== undefined ||
+        partial.campusLocation !== undefined ||
+        partial.announcementBanner !== undefined ||
+        partial.isOpen !== undefined ||
+        partial.openHours !== undefined ||
+        partial.upiId !== undefined;
+      const tasks: Promise<void>[] = [];
+      if (hasPublicChanges) {
+        tasks.push(
+          savePublicSettingsDoc(
+            {
+              canteenName: merged.canteenName,
+              campusLocation: merged.campusLocation,
+              announcementBanner: merged.announcementBanner,
+              isOpen: merged.isOpen,
+              openHours: merged.openHours,
+              upiId: merged.upiId,
+            },
+            categories,
+          ),
+        );
+      }
+      if (partial.staffPin !== undefined) {
+        tasks.push(savePrivateSettingsDoc(merged.staffPin));
+      }
+      void Promise.all(tasks)
+        .then(() => pushToast('Site settings saved to Firestore.', 'success'))
+        .catch(() => pushToast('Failed to save site settings.', 'error'));
     },
-    [persist, pushToast],
+    [categories, pushToast, settings],
+  );
+
+  const addStaffInvite = useCallback(
+    async (email: string): Promise<boolean> => {
+      if (!user?.email) return false;
+      try {
+        await addStaffInviteDoc(email, user.email);
+        pushToast(`Added ${email.trim().toLowerCase()} as staff.`, 'success');
+        return true;
+      } catch (error) {
+        pushToast(
+          error instanceof Error ? error.message : 'Failed to add staff email.',
+          'error',
+        );
+        return false;
+      }
+    },
+    [pushToast, user],
+  );
+
+  const removeStaffInvite = useCallback(
+    async (emailId: string) => {
+      try {
+        await removeStaffInviteDoc(emailId);
+        pushToast(`Removed ${emailId} from staff access.`, 'info');
+      } catch {
+        pushToast('Failed to remove staff email.', 'error');
+      }
+    },
+    [pushToast],
+  );
+
+  const seedInitialData = useCallback(
+    async (includeSampleOrders = true) => {
+      try {
+        await seedInitialDatabaseToFirestore(includeSampleOrders);
+        pushToast('Initial canteen menu, tables, and settings loaded into Firestore.', 'success');
+      } catch {
+        pushToast('Failed to load initial data. Ensure you are signed in as Admin.', 'error');
+      }
+    },
+    [pushToast],
   );
 
   const resetDemoData = useCallback(() => {
-    const fresh = defaultStorageAdapter.reset();
-    setDb(fresh);
-    setCart([]);
-    setActiveOrderId(null);
-    pushToast('Demo data restored to default seed.', 'info');
-  }, [pushToast, setActiveOrderId]);
+    void seedInitialData(true);
+  }, [seedInitialData]);
 
-  const activeOrder = useMemo(
-    () => (activeOrderId ? db.orders.find((o) => o.id === activeOrderId) ?? null : null),
-    [activeOrderId, db.orders],
-  );
+  const activeOrder = useMemo(() => {
+    if (!activeOrderId) return null;
+    if (trackedOrder && trackedOrder.id === activeOrderId) return trackedOrder;
+    return orders.find((o) => o.id === activeOrderId) ?? null;
+  }, [activeOrderId, orders, trackedOrder]);
 
   const value = useMemo<CanteenContextValue>(
     () => ({
       db,
+      dataLoading,
+      needsSeed,
+      authReady,
+      user,
+      isAdmin,
+      isStaff,
+      roleChecking,
+      authError,
+      signInWithGoogle,
+      signOutUser,
+      staffInvites,
+      addStaffInvite,
+      removeStaffInvite,
+      seedInitialData,
       view,
       setView,
       selectedTableId,
@@ -596,26 +950,39 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
       activeOrderId,
       addCategory,
       addMenuItem,
+      addStaffInvite,
       addTable,
       addToCart,
+      authError,
+      authReady,
       cart,
       clearCart,
+      dataLoading,
       db,
       deleteCategory,
       deleteMenuItem,
       deleteTable,
       dismissToast,
+      isAdmin,
+      isStaff,
+      needsSeed,
       pendingAlertPulse,
       placeOrder,
       pushToast,
       removeFromCart,
+      removeStaffInvite,
       renameCategory,
       resetDemoData,
+      roleChecking,
+      seedInitialData,
       selectedTableId,
       setActiveOrderId,
       setSelectedTableId,
       setView,
+      signInWithGoogle,
+      signOutUser,
       soundEnabled,
+      staffInvites,
       toasts,
       toggleMenuItemAvailability,
       updateCartNote,
@@ -625,6 +992,7 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
       updatePaymentStatus,
       updateSettings,
       updateTable,
+      user,
       view,
     ],
   );

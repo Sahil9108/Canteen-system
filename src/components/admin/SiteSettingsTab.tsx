@@ -1,9 +1,16 @@
 import { useEffect, useState } from 'react';
-import { RotateCcw, Save } from 'lucide-react';
+import { RotateCcw, Save, Trash2, UserPlus } from 'lucide-react';
 import { useCanteen } from '../../context/CanteenContext';
 
 export function SiteSettingsTab() {
-  const { db, updateSettings, resetDemoData } = useCanteen();
+  const {
+    db,
+    updateSettings,
+    resetDemoData,
+    staffInvites,
+    addStaffInvite,
+    removeStaffInvite,
+  } = useCanteen();
 
   const [canteenName, setCanteenName] = useState(db.settings.canteenName);
   const [campusLocation, setCampusLocation] = useState(db.settings.campusLocation);
@@ -14,6 +21,8 @@ export function SiteSettingsTab() {
   const [staffPin, setStaffPin] = useState(db.settings.staffPin);
   const [error, setError] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
+  const [newStaffEmail, setNewStaffEmail] = useState('');
+  const [addingStaff, setAddingStaff] = useState(false);
 
   useEffect(() => {
     setCanteenName(db.settings.canteenName);
@@ -211,10 +220,81 @@ export function SiteSettingsTab() {
         </div>
       </form>
 
+      {/* Staff Access (Google Sign-In Allowlist) */}
+      <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
+        <div>
+          <h3 className="text-base font-bold text-[#1E293B]">Staff Access</h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Authorize kitchen staff by adding their Google email address. They can sign in to the
+            Staff Dashboard to manage live orders and toggle stock.
+          </p>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!newStaffEmail.trim()) return;
+            setAddingStaff(true);
+            void addStaffInvite(newStaffEmail)
+              .then((ok) => {
+                if (ok) setNewStaffEmail('');
+              })
+              .finally(() => setAddingStaff(false));
+          }}
+          className="flex flex-col sm:flex-row gap-2"
+        >
+          <input
+            type="email"
+            required
+            value={newStaffEmail}
+            onChange={(e) => setNewStaffEmail(e.target.value)}
+            placeholder="staff.member@gmail.com"
+            aria-label="Staff Google email address"
+            className="flex-1 h-10 px-3 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#EA580C]/30"
+          />
+          <button
+            type="submit"
+            disabled={addingStaff}
+            className="h-10 px-4 rounded-lg bg-[#1E293B] hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <UserPlus className="w-4 h-4" />
+            {addingStaff ? 'Adding…' : 'Add Staff'}
+          </button>
+        </form>
+
+        {staffInvites.length === 0 ? (
+          <p className="text-xs text-slate-500">
+            No extra staff emails added yet. Admins already have full Staff Dashboard access.
+          </p>
+        ) : (
+          <ul className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
+            {staffInvites.map((invite) => (
+              <li
+                key={invite.id}
+                className="px-3.5 py-2.5 flex items-center justify-between gap-3 bg-slate-50/60"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-slate-800 truncate">{invite.email}</p>
+                  <p className="text-[11px] text-slate-500 truncate">Added by {invite.addedBy}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void removeStaffInvite(invite.id)}
+                  aria-label={`Remove ${invite.email}`}
+                  className="p-1.5 rounded-md text-slate-500 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
       {/* Reset Demo Data */}
       <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h3 className="text-sm font-bold text-[#1E293B]">Reset Demo Data</h3>
+          <h3 className="text-sm font-bold text-[#1E293B]">Load / Reset Starter Data</h3>
           <p className="text-xs text-slate-500 mt-0.5">
             Restore seeded menu items, tables, settings, and sample orders.
           </p>
